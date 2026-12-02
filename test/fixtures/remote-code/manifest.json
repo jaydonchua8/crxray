@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "name": "Coupon Helper",
+  "version": "3.0.0",
+  "permissions": [
+    "storage",
+    "https://*/*"
+  ],
+  "background": {
+    "page": "background.html"
+  },
+  "content_security_policy": "script-src 'self' 'unsafe-eval' https://cdn.trackmetrics.io; object-src 'self'",
+  "update_url": "https://updates.couponhelper.biz/crx.xml"
+}
