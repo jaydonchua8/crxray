@@ -77,6 +77,30 @@ test("hardcoded secrets are found in scripts and config files, and redacted", ()
   for (const s of [aws, stripe, gh]) assert.ok(!text.includes(s), "secrets must be redacted in reports");
 });
 
+test("Telegram bot tokens are found, while timestamps and host:port strings are not", () => {
+  // Built at runtime so the repository itself never contains a secret-shaped string.
+  const token = "123456789:" + "A".repeat(35);
+  const dir = writeTree(tempDir(), {
+    "manifest.json": { manifest_version: 3, name: "Telegram", version: "1.0", background: { service_worker: "sw.js" } },
+    "sw.js": `const bot = "${token}";`,
+  });
+  const r = scan(loadExtension(dir));
+  assert.ok(rules(r).includes("secret-telegram-bot"));
+  const finding = r.findings.find((f) => f.rule === "secret-telegram-bot");
+  assert.equal(finding.severity, "high");
+  assert.ok(!JSON.stringify(r).includes(token), "secrets must be redacted in reports");
+
+  const harmless = writeTree(tempDir(), {
+    "manifest.json": { manifest_version: 3, name: "Harmless", version: "1.0", background: { service_worker: "sw.js" } },
+    "sw.js": [
+      'const when = "2026-12-29T10:00:00Z";',
+      'const local = "127.0.0.1:8080";',
+      'const short = "123456789:" + "A".repeat(34);',
+    ].join("\n"),
+  });
+  assert.ok(!rules(scan(loadExtension(harmless))).includes("secret-telegram-bot"));
+});
+
 test("packed .crx and .zip files give the same result as the folder", () => {
   const files = {
     "manifest.json": JSON.stringify({ manifest_version: 3, name: "Packed", version: "2.0", permissions: ["cookies"], host_permissions: ["<all_urls>"] }),
