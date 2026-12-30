@@ -13,7 +13,7 @@ It has no runtime dependencies. It reads CRX2/CRX3 packages and zip files itself
 | Remote code | `'unsafe-eval'` or remote hosts in the CSP, `<script src="https://...">` in extension pages, injected remote `<script>` tags, remote `importScripts()`, `eval()`, `Function()`, string timers, `executeScript({ code })` |
 | Data leaving the browser | scripts that read cookies, keystrokes, browsing history, page content or the page URL and also make requests to outside hosts |
 | Exposure | `externally_connectable` open to every site, web-accessible resources any site can read, updates served from outside the Web Store, Manifest V2 |
-| Secrets | AWS, Stripe, GitHub, Slack, OpenAI, Anthropic and Google API keys, and private keys, in scripts or config files (redacted in output) |
+| Secrets | AWS, Stripe, GitHub, Slack, OpenAI, Anthropic and Google API keys, Telegram bot tokens, and private keys, in scripts or config files (redacted in output) |
 
 Each extension gets a 0 to 100 risk score, and any high-severity finding rates it high risk.
 
@@ -91,7 +91,7 @@ This is static analysis, so it reports what code could do, not what it did. A da
 
 ```
 npm install
-npm test        # builds, then runs 26 tests (Node 22+)
+npm test        # builds, then runs 27 tests (Node 22+)
 ```
 
 The tests cover the tokenizer (comments, strings, regex literals, template literals), the zip and CRX readers, every rule against fixture extensions in `test/fixtures`, false-positive checks against patterns taken from real library bundles (pdf.js, React, core-js), and the CLI.

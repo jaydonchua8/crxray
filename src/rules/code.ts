@@ -42,6 +42,7 @@ const SECRET_PATTERNS: { rule: string; title: string; re: RegExp; severity: "hig
   { rule: "secret-stripe", title: "Stripe live secret key", re: /\b(sk|rk)_live_[0-9a-zA-Z]{20,}\b/, severity: "high" },
   { rule: "secret-github", title: "GitHub token", re: /\b(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60,})\b/, severity: "high" },
   { rule: "secret-slack", title: "Slack token", re: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/, severity: "high" },
+  { rule: "secret-telegram-bot", title: "Telegram bot token", re: /(?<!\d)\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/, severity: "high" },
   { rule: "secret-openai", title: "OpenAI API key", re: /\bsk-(proj-)?[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,}\b|\bsk-proj-[A-Za-z0-9_-]{40,}\b/, severity: "high" },
   { rule: "secret-anthropic", title: "Anthropic API key", re: /\bsk-ant-[A-Za-z0-9_-]{40,}\b/, severity: "high" },
   { rule: "secret-private-key", title: "Private key", re: /-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----/, severity: "high" },
