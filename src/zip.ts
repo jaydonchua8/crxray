@@ -1,7 +1,10 @@
 import { inflateRawSync } from "node:zlib";
 
+/** Entries whose names match are recorded in `skipped`, not loaded, when they exceed `maxBytes`. */
+export interface SizeLimit { match: RegExp; maxBytes: number; skipped: Map<string, number> }
+
 /** Reads every file in a zip archive. Supports stored and deflated entries (all Chrome packages use these). */
-export function readZip(buf: Buffer): Map<string, Buffer> {
+export function readZip(buf: Buffer, limit?: SizeLimit): Map<string, Buffer> {
   const eocd = findEndOfCentralDirectory(buf);
   const count = buf.readUInt16LE(eocd + 10);
   let p = buf.readUInt32LE(eocd + 16);
@@ -10,6 +13,7 @@ export function readZip(buf: Buffer): Map<string, Buffer> {
     if (buf.readUInt32LE(p) !== 0x02014b50) throw new Error("Corrupt zip: bad central directory entry");
     const method = buf.readUInt16LE(p + 10);
     const compressedSize = buf.readUInt32LE(p + 20);
+    const declaredSize = buf.readUInt32LE(p + 24);
     const nameLen = buf.readUInt16LE(p + 28);
     const extraLen = buf.readUInt16LE(p + 30);
     const commentLen = buf.readUInt16LE(p + 32);
@@ -23,11 +27,28 @@ export function readZip(buf: Buffer): Map<string, Buffer> {
     const localExtraLen = buf.readUInt16LE(localOffset + 28);
     const start = localOffset + 30 + localNameLen + localExtraLen;
     const data = buf.subarray(start, start + compressedSize);
-    if (method === 0) files.set(normalizePath(name), Buffer.from(data));
-    else if (method === 8) files.set(normalizePath(name), inflateRawSync(data));
+    const path = normalizePath(name);
+    const capped = limit?.match.test(path) ? limit : undefined;
+    // A later entry with the same name replaces an earlier one.
+    files.delete(path);
+    limit?.skipped.delete(path);
+    const size = method === 0 ? data.length : declaredSize;
+    if (capped && size > capped.maxBytes) capped.skipped.set(path, size);
+    else if (method === 0) files.set(path, Buffer.from(data));
+    else if (method === 8) files.set(path, inflate(data, name, capped?.maxBytes));
     else throw new Error(`Unsupported zip compression method ${method} for ${name}`);
   }
   return files;
+}
+
+/** The declared size can lie, so capped entries also stop inflating at the limit. */
+function inflate(data: Buffer, name: string, maxBytes?: number): Buffer {
+  try {
+    return inflateRawSync(data, maxBytes ? { maxOutputLength: maxBytes } : {});
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ERR_BUFFER_TOO_LARGE") throw e;
+    throw new Error(`Corrupt zip: ${name} is larger than its declared size`);
+  }
 }
 
 function findEndOfCentralDirectory(buf: Buffer): number {

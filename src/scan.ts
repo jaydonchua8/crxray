@@ -1,11 +1,8 @@
-import type { Extension } from "./extension.js";
+import { SCRIPT_EXT, MAX_SCRIPT_BYTES, type Extension } from "./extension.js";
 import { manifestFacts, manifestRules, isBroadHost } from "./rules/manifest.js";
 import { analyzeScript, analyzeHtml, findSecrets, type FileAnalysis } from "./rules/code.js";
 import { unusedPermissions, SENSITIVE } from "./rules/permissions.js";
 import { SEVERITY_ORDER, SEVERITY_WEIGHT, type Finding, type Report, type Severity } from "./types.js";
-
-const SCRIPT_EXT = /\.(m?js|cjs)$/i;
-const MAX_SCRIPT_BYTES = 6 * 1024 * 1024;
 
 export function scan(ext: Extension): Report {
   const facts = manifestFacts(ext.manifest);
@@ -16,8 +13,9 @@ export function scan(ext: Extension): Report {
   for (const [path, buf] of ext.files) {
     bytes += buf.length;
     if (path.startsWith("_metadata/")) continue;
-    if (SCRIPT_EXT.test(path) && buf.length <= MAX_SCRIPT_BYTES) {
-      analyses.push(analyzeScript(path, buf.toString("utf8")));
+    if (SCRIPT_EXT.test(path)) {
+      if (buf.length <= MAX_SCRIPT_BYTES) analyses.push(analyzeScript(path, buf.toString("utf8")));
+      else findings.push(scriptTooLarge(path, buf.length));
     } else if (/\.html?$/i.test(path)) {
       const html = analyzeHtml(path, buf.toString("utf8"));
       findings.push(...html.findings);
@@ -25,6 +23,11 @@ export function scan(ext: Extension): Report {
     } else if (/\.(json|env|txt|cfg|ini|ya?ml)$/i.test(path) && path !== "manifest.json" && !path.startsWith("_locales/") && buf.length < 2_000_000) {
       findings.push(...findSecrets(buf.toString("utf8"), path));
     }
+  }
+
+  for (const [path, size] of ext.skipped ?? []) {
+    bytes += size;
+    if (!path.startsWith("_metadata/")) findings.push(scriptTooLarge(path, size));
   }
 
   for (const a of analyses) findings.push(...a.findings);
@@ -79,7 +82,15 @@ export function scan(ext: Extension): Report {
     permissions: { declared: facts.permissions, optional: facts.optional, hosts: facts.hosts, unused },
     endpoints: [...endpoints].sort(),
     findings,
-    stats: { files: ext.files.size, scripts: analyses.length, bytes },
+    stats: { files: ext.files.size + (ext.skipped?.size ?? 0), scripts: analyses.length, bytes },
+  };
+}
+
+function scriptTooLarge(file: string, size: number): Finding {
+  return {
+    rule: "script-too-large", severity: "low", title: "Script skipped: too large to scan",
+    detail: `This script is ${(size / 1024 / 1024).toFixed(2)} MB (${size} bytes), over the ${MAX_SCRIPT_BYTES / 1024 / 1024} MB limit, so it was not analysed.`,
+    file,
   };
 }
 

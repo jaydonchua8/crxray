@@ -12,14 +12,21 @@ export interface Extension {
   version: string;
   manifest: Record<string, any>;
   files: Map<string, Buffer>;
+  /** Scripts too large to analyse, as path to size in bytes. Their contents are not loaded. */
+  skipped?: Map<string, number>;
 }
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const ID_RE = /^[a-p]{32}$/;
+export const SCRIPT_EXT = /\.(m?js|cjs)$/i;
+export const MAX_SCRIPT_BYTES = 6 * 1024 * 1024;
 
 export function loadExtension(path: string, id?: string): Extension {
   const st = statSync(path);
-  const files = st.isDirectory() ? readDir(path) : readZip(unwrapCrx(readFileSync(path)));
+  const skipped = new Map<string, number>();
+  const files = st.isDirectory()
+    ? readDir(path, skipped)
+    : readZip(unwrapCrx(readFileSync(path)), { match: SCRIPT_EXT, maxBytes: MAX_SCRIPT_BYTES, skipped });
   const raw = files.get("manifest.json");
   if (!raw) throw new Error(`${path}: no manifest.json found`);
   const manifest = parseJsonLoose(raw.toString("utf8"), "manifest.json");
@@ -31,17 +38,22 @@ export function loadExtension(path: string, id?: string): Extension {
     version: String(manifest.version ?? "?"),
     manifest,
     files,
+    skipped,
   };
 }
 
-function readDir(root: string): Map<string, Buffer> {
+function readDir(root: string, skipped: Map<string, number>): Map<string, Buffer> {
   const files = new Map<string, Buffer>();
   const walk = (dir: string, rel: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
       const r = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isDirectory()) { if (entry.name !== "_metadata") walk(full, r); }
-      else if (entry.isFile() && statSync(full).size <= MAX_FILE_BYTES) files.set(normalizePath(r), readFileSync(full));
+      else if (entry.isFile()) {
+        const { size } = statSync(full);
+        if (SCRIPT_EXT.test(r) && size > MAX_SCRIPT_BYTES) skipped.set(normalizePath(r), size);
+        else if (size <= MAX_FILE_BYTES) files.set(normalizePath(r), readFileSync(full));
+      }
     }
   };
   walk(root, "");

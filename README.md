@@ -14,6 +14,7 @@ It has no runtime dependencies. It reads CRX2/CRX3 packages and zip files itself
 | Data leaving the browser | scripts that read cookies, keystrokes, browsing history, page content or the page URL and also make requests to outside hosts |
 | Exposure | `externally_connectable` open to every site, web-accessible resources any site can read, updates served from outside the Web Store, Manifest V2 |
 | Secrets | AWS, Stripe, GitHub, Slack, OpenAI, Anthropic and Google API keys, and private keys, in scripts or config files (redacted in output) |
+| Coverage | scripts over 6 MB are not analysed, and each one is reported as `script-too-large` |
 
 Each extension gets a 0 to 100 risk score, and any high-severity finding rates it high risk.
 

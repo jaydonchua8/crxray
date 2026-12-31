@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { writeFileSync } from "node:fs";
+import { writeFileSync, truncateSync } from "node:fs";
 import { loadExtension } from "../dist/extension.js";
 import { scan } from "../dist/scan.js";
 import { makeZip, makeCrx3, tempDir, writeTree } from "./helpers.js";
@@ -119,4 +119,122 @@ test("common library patterns do not produce findings", () => {
   const r = scan(loadExtension(dir));
   assert.deepEqual(r.findings, []);
   assert.deepEqual(r.endpoints, []);
+});
+
+const LIMIT = 6 * 1024 * 1024;
+// A script of exactly `size` bytes that trips dynamic-eval if it is analysed. Built at runtime to avoid a large fixture.
+const sizedScript = (size) => {
+  const head = "eval(x);\n//";
+  return head + "a".repeat(size - head.length);
+};
+const sizedFiles = (size) => ({
+  "manifest.json": JSON.stringify({ manifest_version: 3, name: "Big", version: "1", background: { service_worker: "js/big.js" } }),
+  "js/big.js": sizedScript(size),
+});
+const scanSized = (size) => scan(loadExtension(writeTree(tempDir(), sizedFiles(size))));
+
+test("a script over the size limit is reported and not analysed", () => {
+  const r = scanSized(LIMIT + 1);
+  const found = r.findings.filter((f) => f.rule === "script-too-large");
+  assert.equal(found.length, 1);
+  assert.equal(found[0].severity, "low");
+  assert.equal(found[0].file, "js/big.js");
+  assert.match(found[0].title, /skipped/i);
+  assert.match(found[0].detail, new RegExp(`${LIMIT + 1} bytes`));
+  assert.ok(!rules(r).includes("dynamic-eval"));
+  assert.equal(r.stats.scripts, 0);
+});
+
+test("scripts at or below the size limit are scanned, not reported as too large", () => {
+  for (const size of [1024, LIMIT]) {
+    const r = scanSized(size);
+    assert.ok(!rules(r).includes("script-too-large"), `reported at ${size} bytes`);
+    assert.ok(rules(r).includes("dynamic-eval"), `not analysed at ${size} bytes`);
+    assert.equal(r.stats.scripts, 1);
+  }
+});
+
+test("scripts over the folder loader's 8 MB file cap are still reported", () => {
+  const size = 8 * 1024 * 1024 + 1;
+  const dir = tempDir();
+  const zip = join(dir, "big.zip");
+  writeFileSync(zip, makeZip(sizedFiles(size)));
+  for (const r of [scanSized(size), scan(loadExtension(zip))]) {
+    const f = r.findings.find((x) => x.rule === "script-too-large");
+    assert.equal(f?.file, "js/big.js");
+    assert.match(f.detail, new RegExp(`${size} bytes`));
+  }
+});
+
+/** Loads the same files as a folder, a .zip and a .crx. */
+const allForms = (files) => {
+  const dir = tempDir();
+  const zip = join(dir, "x.zip");
+  const crx = join(dir, "x.crx");
+  writeFileSync(zip, makeZip(files));
+  writeFileSync(crx, makeCrx3(makeZip(files, { store: true })));
+  return [writeTree(join(dir, "folder"), files), zip, crx].map((p) => loadExtension(p));
+};
+
+/** Rewrites the uncompressed size that a zip's central directory declares for one entry. */
+const declareSize = (zip, name, size) => {
+  const at = zip.lastIndexOf(name) - 46;
+  assert.equal(zip.readUInt32LE(at), 0x02014b50);
+  zip.writeUInt32LE(size, at + 24);
+  return zip;
+};
+
+test("oversized script contents are never loaded, whatever the package format", () => {
+  for (const size of [LIMIT + 1, 8 * 1024 * 1024 + 1]) {
+    for (const ext of allForms(sizedFiles(size))) {
+      assert.ok(!ext.files.has("js/big.js"), `${ext.source} loaded ${size} bytes`);
+      const r = scan(ext);
+      assert.deepEqual(r.findings.filter((f) => f.rule === "script-too-large").map((f) => f.file), ["js/big.js"]);
+      assert.equal(r.stats.files, 2, "a skipped script still counts as a file");
+      assert.equal(r.stats.bytes, size + sizedFiles(size)["manifest.json"].length);
+    }
+  }
+});
+
+test("a script exactly at the limit is loaded and scanned from every package format", () => {
+  for (const ext of allForms(sizedFiles(LIMIT))) {
+    assert.equal(ext.files.get("js/big.js")?.length, LIMIT);
+    assert.ok(rules(scan(ext)).includes("dynamic-eval"));
+  }
+});
+
+test("a very large script in a folder is sized without being read", () => {
+  const size = 256 * 1024 * 1024;
+  const dir = writeTree(tempDir(), sizedFiles(1024));
+  truncateSync(join(dir, "js/big.js"), size); // sparse where the file system allows it
+  const ext = loadExtension(dir);
+  assert.ok(!ext.files.has("js/big.js"));
+  assert.match(scan(ext).findings.find((f) => f.rule === "script-too-large")?.detail ?? "", new RegExp(`${size} bytes`));
+});
+
+test("a zip entry declaring a huge script is reported without being inflated", () => {
+  const zip = join(tempDir(), "huge.zip");
+  writeFileSync(zip, declareSize(makeZip(sizedFiles(1024)), "js/big.js", 0xf0000000));
+  const ext = loadExtension(zip);
+  assert.ok(!ext.files.has("js/big.js"));
+  assert.ok(rules(scan(ext)).includes("script-too-large"));
+});
+
+test("a zip script that inflates past the limit despite a small declared size is rejected", () => {
+  const zip = join(tempDir(), "liar.zip");
+  writeFileSync(zip, declareSize(makeZip(sizedFiles(LIMIT + 1)), "js/big.js", 100));
+  assert.throws(() => loadExtension(zip), /larger than its declared size/);
+});
+
+test("loading of other files is unchanged", () => {
+  const big = "a".repeat(8 * 1024 * 1024 + 1);
+  const [folder, zip] = allForms({ ...sizedFiles(1024), "data.bin": big, "ok.css": "body{}" });
+  for (const ext of [folder, zip]) assert.equal(ext.files.get("ok.css").toString(), "body{}");
+  assert.ok(!folder.files.has("data.bin"), "the folder loader keeps its 8 MB cap");
+  assert.equal(zip.files.get("data.bin").length, big.length);
+});
+
+test("oversized scripts under _metadata are not reported", () => {
+  const [, zip] = allForms({ ...sizedFiles(1024), "_metadata/x.js": sizedScript(LIMIT + 1) });
+  assert.ok(!rules(scan(zip)).includes("script-too-large"));
 });
